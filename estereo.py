@@ -78,3 +78,5 @@ def decEstereo(ficCod, ficEste):
         intercalado = [m for par in zip(L, R) for m in par]
         f_out.write(crear_cabecera(2, h['rate'], 16, len(S)))
         f_out.write(struct.pack(f"<{len(intercalado)}h", *intercalado))
+
+        
