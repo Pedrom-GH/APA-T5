@@ -70,4 +70,4 @@ def decEstereo(ficCod, ficEste):
         R = [s - d for s, d in zip(S, D)]
         intercalado = [m for par in zip(L, R) for m in par]
         f_out.write(crear_cabecera(2, h['rate'], 16, len(S)))
-        f_out.write(struct.pack(f"<{len(intercalado)}h", *intercalado))
+        f_out.write(struct.pack(f"<{len(intercalado)}h", *intercalado))# APA-T5
