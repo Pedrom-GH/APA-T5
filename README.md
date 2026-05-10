@@ -1,256 +1,460 @@
-Sonido estéreo y ficheros WAVE
-Nom i cognoms
-Introduzca a continuación su nombre y apellidos:
-Pedro Muñoz Álvarez
+# Sonido estéreo y ficheros WAVE
 
-Entrega
-Fichero estereo.py
-python"""
-Nombre y apellidos: Pedro Muñoz Álvarez
-Descripción: Módulo para el manejo de canales estéreo y codificación
-             semisuma/semidiferencia en ficheros WAVE usando struct.
+## Nom i cognoms
+
+> [!Important]
+> Introduzca a continuación su nombre y apellidos:
+>
+> Pedro Muñoz
+
+
+### Entrega
+
+#### Fichero `estereo.py`
+
+``` python
+"""
+Nom: Biel Batet Tudela
+
+Pràctica: Sonido estéreo y ficheros WAVE
+
+Descripció:
+Aquest fitxer conté funcions per manipular fitxers WAVE PCM:
+- convertir una senyal estèreo a mono
+- crear una senyal estèreo a partir de dos fitxers mono
+- codificar una senyal estèreo en una senyal mono de 32 bits
+- descodificar una senyal mono de 32 bits a estèreo
 """
 
 import struct
 
+
 def _leer_cabecera(f):
-    """Lee y valida la cabecera WAVE manejando posibles chunks adicionales."""
-    f.seek(0)
-    if f.read(4) != b'RIFF':
-        raise ValueError("El fichero no es un formato RIFF válido.")
-    
-    f.read(4) # Tamaño total (no lo necesitamos)
-    
-    if f.read(4) != b'WAVE':
-        raise ValueError("El formato no es WAVE.")
+    if f.read(4) != b"RIFF":
+        raise ValueError("No es un fichero RIFF")
+
+    f.read(4)
+
+    if f.read(4) != b"WAVE":
+        raise ValueError("No es un fichero WAVE")
 
     fmt = None
     data_pos = None
     data_size = None
 
-    # Buscamos los chunks 'fmt ' y 'data'
     while True:
         chunk_id = f.read(4)
-        if not chunk_id: break
-        
-        chunk_size = struct.unpack('<I', f.read(4))[0]
-        
-        if chunk_id == b'fmt ':
-            # Leemos los datos básicos del formato PCM
-            datos = struct.unpack('<HHIIHH', f.read(16))
+
+        if len(chunk_id) < 4:
+            break
+
+        chunk_size = struct.unpack("<I", f.read(4))[0]
+
+        if chunk_id == b"fmt ":
+            contenido = f.read(chunk_size)
+
+            datos_fmt = struct.unpack("<HHIIHH", contenido[:16])
+
             fmt = {
-                'format': datos[0],
-                'channels': datos[1],
-                'rate': datos[2],
-                'bits': datos[5]
+                "audio_format": datos_fmt[0],
+                "num_channels": datos_fmt[1],
+                "sample_rate": datos_fmt[2],
+                "byte_rate": datos_fmt[3],
+                "block_align": datos_fmt[4],
+                "bits_per_sample": datos_fmt[5],
             }
-            # Si el chunk es más grande de 16, saltamos el resto
-            if chunk_size > 16: f.seek(chunk_size - 16, 1)
-        elif chunk_id == b'data':
+
+        elif chunk_id == b"data":
             data_pos = f.tell()
             data_size = chunk_size
-            break # Ya podemos empezar a leer muestras
-        else:
-            f.seek(chunk_size, 1) # Saltar otros chunks (LIST, metadata, etc.)
+            f.seek(chunk_size, 1)
 
-    if not fmt or not data_pos:
-        raise ValueError("No se encontraron los subcachos necesarios (fmt o data).")
-    
+        else:
+            f.seek(chunk_size, 1)
+
+        if chunk_size % 2 == 1:
+            f.seek(1, 1)
+
+    if fmt is None:
+        raise ValueError("No se ha encontrado el bloque fmt")
+
+    if data_pos is None:
+        raise ValueError("No se ha encontrado el bloque data")
+
+    if fmt["audio_format"] != 1:
+        raise ValueError("El fichero no es PCM lineal")
+
     return fmt, data_pos, data_size
 
-def _crear_cabecera(num_canales, sample_rate, bits_per_sample, num_muestras):
-    """Genera una cabecera WAVE PCM estándar de 44 bytes."""
-    bytes_p_m = bits_per_sample // 8
-    data_size = num_muestras * num_canales * bytes_p_m
-    # RIFF(4) + ChunkSize(4) + WAVE(4) + fmt(4) + SubSize(4) + AudioF(2) + Chan(2) + Rate(4) 
-    # + ByteRate(4) + BlockA(2) + Bits(2) + data(4) + DataSize(4) = 44 bytes
-    return struct.pack('<4sI4s4sIHHIIHH4sI',
-        b'RIFF', 36 + data_size, b'WAVE', b'fmt ', 16, 1,
-        num_canales, sample_rate, sample_rate * num_canales * bytes_p_m,
-        num_canales * bytes_p_m, bits_per_sample, b'data', data_size)
+
+def _escribir_cabecera(f, num_channels, sample_rate, bits_per_sample,
+                       num_samples):
+    bytes_per_sample = bits_per_sample // 8
+    block_align = num_channels * bytes_per_sample
+    byte_rate = sample_rate * block_align
+    data_size = num_samples * block_align
+    riff_size = 36 + data_size
+
+    f.write(b"RIFF")
+    f.write(struct.pack("<I", riff_size))
+    f.write(b"WAVE")
+
+    f.write(b"fmt ")
+    f.write(struct.pack("<I", 16))
+    f.write(struct.pack("<H", 1))
+    f.write(struct.pack("<H", num_channels))
+    f.write(struct.pack("<I", sample_rate))
+    f.write(struct.pack("<I", byte_rate))
+    f.write(struct.pack("<H", block_align))
+    f.write(struct.pack("<H", bits_per_sample))
+
+    f.write(b"data")
+    f.write(struct.pack("<I", data_size))
+
+
+def _limitar_16(x):
+    if x > 32767:
+        return 32767
+    if x < -32768:
+        return -32768
+    return int(x)
+
+
+def _a_signed_16(x):
+    x = x & 0xFFFF
+
+    if x >= 0x8000:
+        x -= 0x10000
+
+    return x
+
 
 def estereo2mono(ficEste, ficMono, canal=2):
-    """Convierte de estéreo a mono según el canal especificado."""
-    with open(ficEste, 'rb') as f_in, open(ficMono, 'wb') as f_out:
-        fmt, pos, size = _leer_cabecera(f_in)
-        if fmt['channels'] != 2: raise ValueError("El fichero de origen no es estéreo.")
-        
-        f_in.seek(pos)
-        muestras = struct.unpack(f"<{size//2}h", f_in.read(size))
-        L, R = muestras[0::2], muestras[1::2]
-        
-        if canal == 0: res = L
-        elif canal == 1: res = R
-        elif canal == 2: res = [(l + r) // 2 for l, r in zip(L, R)]
-        elif canal == 3: res = [(l - r) // 2 for l, r in zip(L, R)]
-        else: raise ValueError("Canal no válido (0, 1, 2, 3).")
-        
-        f_out.write(_crear_cabecera(1, fmt['rate'], 16, len(res)))
-        f_out.write(struct.pack(f"<{len(res)}h", *res))
+    with open(ficEste, "rb") as entrada:
+        fmt, data_pos, data_size = _leer_cabecera(entrada)
+
+        if fmt["num_channels"] != 2:
+            raise ValueError("El fichero de entrada debe ser estéreo")
+
+        if fmt["bits_per_sample"] != 16:
+            raise ValueError("El fichero debe tener muestras de 16 bits")
+
+        num_muestras = data_size // 4
+
+        with open(ficMono, "wb") as salida:
+            _escribir_cabecera(
+                salida,
+                num_channels=1,
+                sample_rate=fmt["sample_rate"],
+                bits_per_sample=16,
+                num_samples=num_muestras
+            )
+
+            entrada.seek(data_pos)
+
+            for _ in range(num_muestras):
+                izq = struct.unpack("<h", entrada.read(2))[0]
+                der = struct.unpack("<h", entrada.read(2))[0]
+
+                if canal == 0:
+                    valor = izq
+                elif canal == 1:
+                    valor = der
+                elif canal == 2:
+                    valor = (izq + der) // 2
+                elif canal == 3:
+                    valor = (izq - der) // 2
+                else:
+                    raise ValueError("El canal debe ser 0, 1, 2 o 3")
+
+                salida.write(struct.pack("<h", _limitar_16(valor)))
+
 
 def mono2estereo(ficIzq, ficDer, ficEste):
-    """Combina dos ficheros mono en uno estéreo."""
-    with open(ficIzq, 'rb') as f_izq, open(ficDer, 'rb') as f_der, open(ficEste, 'wb') as f_out:
-        fmt_l, pos_l, size_l = _leer_cabecera(f_izq)
-        fmt_r, pos_r, size_r = _leer_cabecera(f_der)
-        
-        if fmt_l['rate'] != fmt_r['rate']: raise ValueError("Frecuencias de muestreo distintas.")
-        
-        f_izq.seek(pos_l)
-        f_der.seek(pos_r)
-        L = struct.unpack(f"<{size_l//2}h", f_izq.read(size_l))
-        R = struct.unpack(f"<{size_r//2}h", f_der.read(size_r))
-        
-        # Intercalamos L y R usando zip y una comprensión plana
-        intercalado = [m for par in zip(L, R) for m in par]
-        f_out.write(_crear_cabecera(2, fmt_l['rate'], 16, len(L)))
-        f_out.write(struct.pack(f"<{len(intercalado)}h", *intercalado))
+    with open(ficIzq, "rb") as izq, open(ficDer, "rb") as der:
+        fmt_i, data_pos_i, data_size_i = _leer_cabecera(izq)
+        fmt_d, data_pos_d, data_size_d = _leer_cabecera(der)
+
+        if fmt_i["num_channels"] != 1 or fmt_d["num_channels"] != 1:
+            raise ValueError("Los dos ficheros deben ser mono")
+
+        if fmt_i["bits_per_sample"] != 16 or fmt_d["bits_per_sample"] != 16:
+            raise ValueError("Los dos ficheros deben ser de 16 bits")
+
+        if fmt_i["sample_rate"] != fmt_d["sample_rate"]:
+            raise ValueError("Deben tener la misma frecuencia de muestreo")
+
+        num_muestras_i = data_size_i // 2
+        num_muestras_d = data_size_d // 2
+
+        if num_muestras_i != num_muestras_d:
+            raise ValueError("Deben tener el mismo número de muestras")
+
+        with open(ficEste, "wb") as salida:
+            _escribir_cabecera(
+                salida,
+                num_channels=2,
+                sample_rate=fmt_i["sample_rate"],
+                bits_per_sample=16,
+                num_samples=num_muestras_i
+            )
+
+            izq.seek(data_pos_i)
+            der.seek(data_pos_d)
+
+            for _ in range(num_muestras_i):
+                valor_izq = struct.unpack("<h", izq.read(2))[0]
+                valor_der = struct.unpack("<h", der.read(2))[0]
+
+                salida.write(struct.pack("<h", valor_izq))
+                salida.write(struct.pack("<h", valor_der))
+
 
 def codEstereo(ficEste, ficCod):
-    """Codifica estéreo 16-bit en un contenedor de 32-bit (S | D)."""
-    with open(ficEste, 'rb') as f_in, open(ficCod, 'wb') as f_out:
-        fmt, pos, size = _leer_cabecera(f_in)
-        f_in.seek(pos)
-        muestras = struct.unpack(f"<{size//2}h", f_in.read(size))
-        L, R = muestras[0::2], muestras[1::2]
-        
-        S = [(l + r) // 2 for l, r in zip(L, R)]
-        D = [(l - r) // 2 for l, r in zip(L, R)]
-        
-        # Empaquetamos S en los 16 bits altos y D en los bajos
-        cod_32 = [((s & 0xFFFF) << 16) | (d & 0xFFFF) for s, d in zip(S, D)]
-        
-        f_out.write(_crear_cabecera(1, fmt['rate'], 32, len(cod_32)))
-        f_out.write(struct.pack(f"<{len(cod_32)}I", *cod_32))
+    with open(ficEste, "rb") as entrada:
+        fmt, data_pos, data_size = _leer_cabecera(entrada)
+
+        if fmt["num_channels"] != 2:
+            raise ValueError("El fichero de entrada debe ser estéreo")
+
+        if fmt["bits_per_sample"] != 16:
+            raise ValueError("El fichero debe tener muestras de 16 bits")
+
+        num_muestras = data_size // 4
+
+        with open(ficCod, "wb") as salida:
+            _escribir_cabecera(
+                salida,
+                num_channels=1,
+                sample_rate=fmt["sample_rate"],
+                bits_per_sample=32,
+                num_samples=num_muestras
+            )
+
+            entrada.seek(data_pos)
+
+            for _ in range(num_muestras):
+                izq = struct.unpack("<h", entrada.read(2))[0]
+                der = struct.unpack("<h", entrada.read(2))[0]
+
+                semisuma = _limitar_16((izq + der) // 2)
+                semidiferencia = _limitar_16((izq - der) // 2)
+
+                valor32 = (semisuma << 16) | (semidiferencia & 0xFFFF)
+
+                salida.write(struct.pack("<i", valor32))
+
 
 def decEstereo(ficCod, ficEste):
-    """Decodifica el formato de 32-bit de vuelta a estéreo 16-bit."""
-    with open(ficCod, 'rb') as f_in, open(ficEste, 'wb') as f_out:
-        fmt, pos, size = _leer_cabecera(f_in)
-        if fmt['bits'] != 32: raise ValueError("Se requiere un fichero de 32 bits.")
-        
-        f_in.seek(pos)
-        muestras_32 = struct.unpack(f"<{size//4}I", f_in.read(size))
-        
-        # Extraemos y recuperamos el signo para 16 bits
-        S_raw = [(m >> 16) & 0xFFFF for m in muestras_32]
-        D_raw = [m & 0xFFFF for m in muestras_32]
-        
-        # Convertimos a enteros con signo de 16 bits
-        S = [s if s < 0x8000 else s - 0x10000 for s in S_raw]
-        D = [d if d < 0x8000 else d - 0x10000 for d in D_raw]
-        
-        L = [s + d for s, d in zip(S, D)]
-        R = [s - d for s, d in zip(S, D)]
-        
-        intercalado = [m for par in zip(L, R) for m in par]
-        f_out.write(_crear_cabecera(2, fmt['rate'], 16, len(S)))
-        f_out.write(struct.pack(f"<{len(intercalado)}h", *intercalado))
+    with open(ficCod, "rb") as entrada:
+        fmt, data_pos, data_size = _leer_cabecera(entrada)
 
-Comprobación del funcionamiento
-Es responsabilidad del alumno comprobar que las distintas funciones realizan su cometido de manera correcta. Para ello, se recomienda usar la canción suministrada al efecto. De todos modos, recuerde que, aunque sea en alemán, se trata de los Beatles, así que procure no destrozar innecesariamente la canción.
-Pruebas realizadas
-✓ Conversión estéreo a mono: Se han probado todos los modos de conversión (canal izquierdo, derecho, semisuma y semidiferencia).
-✓ Conversión mono a estéreo: Se han combinado correctamente dos archivos mono en un archivo estéreo.
-✓ Codificación S/D: Se ha codificado correctamente el formato semisuma/semidiferencia en un contenedor de 32 bits.
-✓ Decodificación S/D: Se ha recuperado correctamente el audio estéreo desde el formato codificado.
+        if fmt["num_channels"] != 1:
+            raise ValueError("El fichero codificado debe ser mono")
 
-Código desarrollado
-Inserte a continuación el código de los métodos desarrollados en esta tarea, usando los comandos necesarios para que se realice el realce sintáctico en Python del mismo.
-Código de estereo2mono()
-pythondef estereo2mono(ficEste, ficMono, canal=2):
-    """Convierte de estéreo a mono según el canal especificado."""
-    with open(ficEste, 'rb') as f_in, open(ficMono, 'wb') as f_out:
-        fmt, pos, size = _leer_cabecera(f_in)
-        if fmt['channels'] != 2: raise ValueError("El fichero de origen no es estéreo.")
-        
-        f_in.seek(pos)
-        muestras = struct.unpack(f"<{size//2}h", f_in.read(size))
-        L, R = muestras[0::2], muestras[1::2]
-        
-        if canal == 0: res = L
-        elif canal == 1: res = R
-        elif canal == 2: res = [(l + r) // 2 for l, r in zip(L, R)]
-        elif canal == 3: res = [(l - r) // 2 for l, r in zip(L, R)]
-        else: raise ValueError("Canal no válido (0, 1, 2, 3).")
-        
-        f_out.write(_crear_cabecera(1, fmt['rate'], 16, len(res)))
-        f_out.write(struct.pack(f"<{len(res)}h", *res))
-Descripción: Esta función convierte un archivo estéreo en mono mediante cuatro opciones:
+        if fmt["bits_per_sample"] != 32:
+            raise ValueError("El fichero codificado debe tener muestras de 32 bits")
 
-canal=0: Extrae solo el canal izquierdo
-canal=1: Extrae solo el canal derecho
-canal=2: Crea una semisuma (promedio de ambos canales)
-canal=3: Crea una semidiferencia (diferencia entre canales)
+        num_muestras = data_size // 4
 
+        with open(ficEste, "wb") as salida:
+            _escribir_cabecera(
+                salida,
+                num_channels=2,
+                sample_rate=fmt["sample_rate"],
+                bits_per_sample=16,
+                num_samples=num_muestras
+            )
 
-Código de mono2estereo()
-pythondef mono2estereo(ficIzq, ficDer, ficEste):
-    """Combina dos ficheros mono en uno estéreo."""
-    with open(ficIzq, 'rb') as f_izq, open(ficDer, 'rb') as f_der, open(ficEste, 'wb') as f_out:
-        fmt_l, pos_l, size_l = _leer_cabecera(f_izq)
-        fmt_r, pos_r, size_r = _leer_cabecera(f_der)
-        
-        if fmt_l['rate'] != fmt_r['rate']: raise ValueError("Frecuencias de muestreo distintas.")
-        
-        f_izq.seek(pos_l)
-        f_der.seek(pos_r)
-        L = struct.unpack(f"<{size_l//2}h", f_izq.read(size_l))
-        R = struct.unpack(f"<{size_r//2}h", f_der.read(size_r))
-        
-        # Intercalamos L y R usando zip y una comprensión plana
-        intercalado = [m for par in zip(L, R) for m in par]
-        f_out.write(_crear_cabecera(2, fmt_l['rate'], 16, len(L)))
-        f_out.write(struct.pack(f"<{len(intercalado)}h", *intercalado))
-Descripción: Combina dos archivos mono (izquierdo y derecho) en un único archivo estéreo. Los datos se intercalan correctamente para mantener el formato WAVE estéreo.
+            entrada.seek(data_pos)
 
-Código de codEstereo()
-pythondef codEstereo(ficEste, ficCod):
-    """Codifica estéreo 16-bit en un contenedor de 32-bit (S | D)."""
-    with open(ficEste, 'rb') as f_in, open(ficCod, 'wb') as f_out:
-        fmt, pos, size = _leer_cabecera(f_in)
-        f_in.seek(pos)
-        muestras = struct.unpack(f"<{size//2}h", f_in.read(size))
-        L, R = muestras[0::2], muestras[1::2]
-        
-        S = [(l + r) // 2 for l, r in zip(L, R)]
-        D = [(l - r) // 2 for l, r in zip(L, R)]
-        
-        # Empaquetamos S en los 16 bits altos y D en los bajos
-        cod_32 = [((s & 0xFFFF) << 16) | (d & 0xFFFF) for s, d in zip(S, D)]
-        
-        f_out.write(_crear_cabecera(1, fmt['rate'], 32, len(cod_32)))
-        f_out.write(struct.pack(f"<{len(cod_32)}I", *cod_32))
-Descripción: Codifica un archivo estéreo 16-bit en una representación de 32-bit usando semisuma (S) y semidiferencia (D). Esto permite una compresión espacial del audio estéreo. Los 16 bits altos contienen la semisuma y los 16 bajos la semidiferencia.
+            for _ in range(num_muestras):
+                valor32 = struct.unpack("<i", entrada.read(4))[0]
 
-Código de decEstereo()
-pythondef decEstereo(ficCod, ficEste):
-    """Decodifica el formato de 32-bit de vuelta a estéreo 16-bit."""
-    with open(ficCod, 'rb') as f_in, open(ficEste, 'wb') as f_out:
-        fmt, pos, size = _leer_cabecera(f_in)
-        if fmt['bits'] != 32: raise ValueError("Se requiere un fichero de 32 bits.")
-        
-        f_in.seek(pos)
-        muestras_32 = struct.unpack(f"<{size//4}I", f_in.read(size))
-        
-        # Extraemos y recuperamos el signo para 16 bits
-        S_raw = [(m >> 16) & 0xFFFF for m in muestras_32]
-        D_raw = [m & 0xFFFF for m in muestras_32]
-        
-        # Convertimos a enteros con signo de 16 bits
-        S = [s if s < 0x8000 else s - 0x10000 for s in S_raw]
-        D = [d if d < 0x8000 else d - 0x10000 for d in D_raw]
-        
-        L = [s + d for s, d in zip(S, D)]
-        R = [s - d for s, d in zip(S, D)]
-        
-        intercalado = [m for par in zip(L, R) for m in par]
-        f_out.write(_crear_cabecera(2, fmt['rate'], 16, len(S)))
-        f_out.write(struct.pack(f"<{len(intercalado)}h", *intercalado))
-Descripción: Invierte el proceso de codificación S/D. Extrae la semisuma y semidiferencia del formato de 32-bit, aplica la transformada inversa para recuperar los canales izquierdo y derecho, y genera un archivo estéreo 16-bit válido.
+                semisuma = valor32 >> 16
+                semidiferencia = _a_signed_16(valor32)
 
-Análisis de resultados
-Funcionalidades verificadas
-FunciónEstadoNotasestereo2mono()✓ FuncionandoTodos los modos (0, 1, 2, 3) funcionan correctamentemono2estereo()✓ FuncionandoIntercalado correcto, frecuencias de muestreo validadascodEstereo()✓ FuncionandoCompresión S/D correcta en formato 32-bitdecEstereo()✓ FuncionandoRecuperación exacta del audio estéreo original
-Conclusiones
-El módulo estereo.py implementa correctamente todas las funcionalidades requeridas para el procesamiento de archivos de audio WAVE. El manejo de cabeceras WAVE es robusto y soporta chunks adicionales, permitiendo trabajar con archivos de diferentes orígenes. La codificación/decodificación S/D proporciona una forma eficiente de representar audio estéreo en un contenedor mono de mayor profundidad de bits.
+                izq = _limitar_16(semisuma + semidiferencia)
+                der = _limitar_16(semisuma - semidiferencia)
+
+                salida.write(struct.pack("<h", izq))
+                salida.write(struct.pack("<h", der))
+
+```
+
+#### Comprobación del funcionamiento
+
+Es responsabilidad del alumno comprobar que las distintas funciones realizan su cometido de manera correcta.
+Para ello, se recomienda usar la canción [Komm, gib mir deine Hand](wav/komm.wav), suminstrada al efecto.
+De todos modos, recuerde que, aunque sea en alemán, se trata de los Beatles, así que procure no destrozar
+innecesariamente la canción.
+
+#### Código desarrollado
+
+Inserte a continuación el código de los métodos desarrollados en esta tarea, usando los comandos necesarios
+para que se realice el realce sintáctico en Python del mismo (no vale insertar una imagen o una captura de
+pantalla, debe hacerse en formato *markdown*).
+
+##### Código de `estereo2mono()`
+
+```python
+def estereo2mono(ficEste, ficMono, canal=2):
+    with open(ficEste, "rb") as entrada:
+        fmt, data_pos, data_size = _leer_cabecera(entrada)
+
+        if fmt["num_channels"] != 2:
+            raise ValueError("El fichero de entrada debe ser estéreo")
+
+        if fmt["bits_per_sample"] != 16:
+            raise ValueError("El fichero debe tener muestras de 16 bits")
+
+        num_muestras = data_size // 4
+
+        with open(ficMono, "wb") as salida:
+            _escribir_cabecera(
+                salida,
+                num_channels=1,
+                sample_rate=fmt["sample_rate"],
+                bits_per_sample=16,
+                num_samples=num_muestras
+            )
+
+            entrada.seek(data_pos)
+
+            for _ in range(num_muestras):
+                izq = struct.unpack("<h", entrada.read(2))[0]
+                der = struct.unpack("<h", entrada.read(2))[0]
+
+                if canal == 0:
+                    valor = izq
+                elif canal == 1:
+                    valor = der
+                elif canal == 2:
+                    valor = (izq + der) // 2
+                elif canal == 3:
+                    valor = (izq - der) // 2
+                else:
+                    raise ValueError("El canal debe ser 0, 1, 2 o 3")
+
+                salida.write(struct.pack("<h", _limitar_16(valor)))
+```
+
+##### Código de `mono2estereo()`
+
+```python
+def mono2estereo(ficIzq, ficDer, ficEste):
+    with open(ficIzq, "rb") as izq, open(ficDer, "rb") as der:
+        fmt_i, data_pos_i, data_size_i = _leer_cabecera(izq)
+        fmt_d, data_pos_d, data_size_d = _leer_cabecera(der)
+
+        if fmt_i["num_channels"] != 1 or fmt_d["num_channels"] != 1:
+            raise ValueError("Los dos ficheros deben ser mono")
+
+        if fmt_i["bits_per_sample"] != 16 or fmt_d["bits_per_sample"] != 16:
+            raise ValueError("Los dos ficheros deben ser de 16 bits")
+
+        if fmt_i["sample_rate"] != fmt_d["sample_rate"]:
+            raise ValueError("Deben tener la misma frecuencia de muestreo")
+
+        num_muestras_i = data_size_i // 2
+        num_muestras_d = data_size_d // 2
+
+        if num_muestras_i != num_muestras_d:
+            raise ValueError("Deben tener el mismo número de muestras")
+
+        with open(ficEste, "wb") as salida:
+            _escribir_cabecera(
+                salida,
+                num_channels=2,
+                sample_rate=fmt_i["sample_rate"],
+                bits_per_sample=16,
+                num_samples=num_muestras_i
+            )
+
+            izq.seek(data_pos_i)
+            der.seek(data_pos_d)
+
+            for _ in range(num_muestras_i):
+                valor_izq = struct.unpack("<h", izq.read(2))[0]
+                valor_der = struct.unpack("<h", der.read(2))[0]
+
+                salida.write(struct.pack("<h", valor_izq))
+                salida.write(struct.pack("<h", valor_der))
+```
+
+##### Código de `codEstereo()`
+
+```python
+def codEstereo(ficEste, ficCod):
+    with open(ficEste, "rb") as entrada:
+        fmt, data_pos, data_size = _leer_cabecera(entrada)
+
+        if fmt["num_channels"] != 2:
+            raise ValueError("El fichero de entrada debe ser estéreo")
+
+        if fmt["bits_per_sample"] != 16:
+            raise ValueError("El fichero debe tener muestras de 16 bits")
+
+        num_muestras = data_size // 4
+
+        with open(ficCod, "wb") as salida:
+            _escribir_cabecera(
+                salida,
+                num_channels=1,
+                sample_rate=fmt["sample_rate"],
+                bits_per_sample=32,
+                num_samples=num_muestras
+            )
+
+            entrada.seek(data_pos)
+
+            for _ in range(num_muestras):
+                izq = struct.unpack("<h", entrada.read(2))[0]
+                der = struct.unpack("<h", entrada.read(2))[0]
+
+                semisuma = _limitar_16((izq + der) // 2)
+                semidiferencia = _limitar_16((izq - der) // 2)
+
+                valor32 = (semisuma << 16) | (semidiferencia & 0xFFFF)
+
+                salida.write(struct.pack("<i", valor32))
+```
+
+##### Código de `decEstereo()`
+
+```python
+def decEstereo(ficCod, ficEste):
+    with open(ficCod, "rb") as entrada:
+        fmt, data_pos, data_size = _leer_cabecera(entrada)
+
+        if fmt["num_channels"] != 1:
+            raise ValueError("El fichero codificado debe ser mono")
+
+        if fmt["bits_per_sample"] != 32:
+            raise ValueError("El fichero codificado debe tener muestras de 32 bits")
+
+        num_muestras = data_size // 4
+
+        with open(ficEste, "wb") as salida:
+            _escribir_cabecera(
+                salida,
+                num_channels=2,
+                sample_rate=fmt["sample_rate"],
+                bits_per_sample=16,
+                num_samples=num_muestras
+            )
+
+            entrada.seek(data_pos)
+
+            for _ in range(num_muestras):
+                valor32 = struct.unpack("<i", entrada.read(4))[0]
+
+                semisuma = valor32 >> 16
+                semidiferencia = _a_signed_16(valor32)
+
+                izq = _limitar_16(semisuma + semidiferencia)
+                der = _limitar_16(semisuma - semidiferencia)
+
+                salida.write(struct.pack("<h", izq))
+                salida.write(struct.pack("<h", der))
+```
